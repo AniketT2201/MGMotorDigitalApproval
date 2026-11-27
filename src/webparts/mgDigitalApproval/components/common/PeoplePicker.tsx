@@ -53,7 +53,7 @@ export const PeoplePicker: React.FC<IPeoplePickerProps> = (props) => {
         },
         text: {
           width: '100%',
-          minHeight: '38px',
+          minHeight: '40px',
           boxSizing: 'border-box',
         },
       }}

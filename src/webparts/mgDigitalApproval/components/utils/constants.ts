@@ -2,8 +2,12 @@
 /* Types used by the screens and the services                          */
 /* ================================================================== */
 
-export type PageId = 'dashboard' | 'requests' | 'inbox' | 'create' | 'search' | 'masters';
-export type RequestStatus = 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'Rework';
+import { IMgDigitalApprovalProps } from "../IMgDigitalApprovalProps";
+import SPCRUDOPS from "../Services/DAL/SPCRUDOPS";
+import { clean } from "./helpers";
+
+export type PageId = 'dashboard' | 'requests' | 'approvalinbox' | 'create' | 'search' | 'masters' | 'newmasters' | 'requestMaster' | 'approvalMatrixMaster';
+export type RequestStatus = 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'Rework' | 'Withdrawn';
 
 /** A person. `id` = SharePoint site user id, `empId` = Employee ID from UserMaster. */
 export interface IPerson {
@@ -18,6 +22,11 @@ export interface IPerson {
  * STAGE NUMBER = position in the route:
  *   route[0] = Initiator (Stage 0), route[1] = Level1 (Stage 1), route[2] = Level2 (Stage 2) ...
  */
+
+export interface IBuildRouteResult {
+  wfType: string;
+  route: IRouteStep[];
+}
 export interface IRouteStep {
   /** Approver role, e.g. "HODs / Directors". */
   name: string;
@@ -66,6 +75,7 @@ export interface IRequest {
   id: string;
   type: string;
   dept: string;
+  functions: string;
   status: RequestStatus;
   wfType: string;
   /** Initiator employee id + name. */
@@ -78,8 +88,8 @@ export interface IRequest {
   businessArea: string;
   segment: string;
   budgetHead: string;
-  budgetHeadId: number;
-  budgetHeadEmail: string;
+  // budgetHeadId: number;
+  // budgetHeadEmail: string;
   /** BudgetType column = the selected Condition. */
   requestBudgetType: string;
   subType: string;
@@ -102,6 +112,7 @@ export interface IFormValues {
   empId: string;
   empName: string;
   department: string;
+  functions: string;
   requestType: string;
   requestBudgetType: string;
   subType: string;
@@ -111,16 +122,26 @@ export interface IFormValues {
   financial: string;
   impact: string;
   segment: string;
-  budgetHead: IPerson | null;
+  budgetHead: string;
   background: string;
   proposal: string;
 }
 
 /** One row of Request Master. */
 export interface IRequestMasterRow {
+  id?: number;
   requestType: string;
   subType: string;
   condition: string;
+  status?: string;
+}
+
+/** One row of DOA Master. */
+export interface IDOAMasterRow {
+  department: string;
+  condition: string;
+  /** Populated Level1–Level7 role names, preserving their order. */
+  levels: string[];
 }
 
 /** One row of Approval Matrix = one complete route. */
@@ -133,22 +154,56 @@ export interface IMatrixRow {
   levels: string[];
 }
 
+/*
+ * Append this section to Services/BAL/MasterBAL.ts.
+ * Merge the imports below with the imports already present in MasterBAL.ts;
+ * do not add duplicate import statements.
+ */
+
+export interface IApprovalMatrixRecord {
+  id: number;
+  requestTypeId: number;
+  requestType: string;
+  conditionId: number;
+  condition: string;
+  wfType: string;
+  departmentId: number;
+  department: string;
+  /** Fixed positions: index 0 is Level1 and index 15 is Level16. */
+  levels: string[];
+}
+
+export interface IDepartmentMasterLookupOption {
+  id: number;
+  department: string;
+  status: string;
+}
+
+export interface IApprovalMatrixSaveData {
+  requestTypeId: number;
+  conditionId: number | null;
+  departmentId: number;
+  wfType: string;
+  levels: string[];
+}
+
 /* ================================================================== */
 /* Fixed values                                                        */
 /* ================================================================== */
 
 export const NAV_ITEMS: { id: PageId; icon: string; label: string }[] = [
-  { id: 'dashboard', icon: '▦', label: 'Dashboard' },
+  { id: 'dashboard', icon: '▦', label: 'Admin Dashboard' },
   { id: 'requests', icon: '▤', label: 'My Requests' },
-  { id: 'inbox', icon: '✓', label: 'Approval Inbox' },
+  { id: 'approvalinbox', icon: '✓', label: 'Approval Inbox' },
   { id: 'create', icon: '＋', label: 'New Request' },
-  { id: 'search', icon: '⌕', label: 'Search & History' },
+  // { id: 'search', icon: '⌕', label: 'Search & History' },
+  // { id: 'masters', icon: '⚙', label: 'Masters' },
   { id: 'masters', icon: '⚙', label: 'Masters' }
 ];
 
-export const STATUS_OPTIONS: RequestStatus[] = ['Draft', 'Pending', 'Approved', 'Rejected', 'Rework'];
+export const STATUS_OPTIONS: RequestStatus[] = ['Draft', 'Pending', 'Approved', 'Rejected', 'Rework', 'Withdrawn'];
 /** Choice values of the Segment / BudgetAvailability columns. */
-export const SEGMENTS: string[] = ['MG', 'MG Select'];
+export const SEGMENTS: string[] = ['MG', 'MG Select', 'Both'];
 export const BUDGET_AVAILABILITY: string[] = ['Yes', 'No'];
 export const BUSINESS_AREAS: string[] = ['CEM : Vehicle', 'PDC : Parts & Accessories', 'Plant Requests'];
 /** Rows per page in the request tables. */
@@ -156,8 +211,10 @@ export const PAGE_SIZE = 10;
 
 /** Name of the first (Stage 0) step of every route. */
 export const INITIATOR_ROLE = 'Initiator / Proposer';
-/** Only the Flexible workflow (Approval Matrix) is built. DOA Master is for the future. */
+/** Only the Flexible workflow (Approval Matrix) is built. */
 export const WF_FLEXIBLE = 'Flexible';
+export const WF_DOA = 'DOA';
+export const WF_STANDARD = 'Standard';
 /** Value of the Status choice column that means "in use" (Request / Department / Approver Role Master). */
 export const ACTIVE_STATUS = 'Active';
 
@@ -171,9 +228,14 @@ export const LIST_NAMES = {
   departments: 'DepartmentMaster',
   approverRoles: 'ApproverRoleMaster',
   approvalMatrix: 'ApprovalMatrix',
+  doaMaster: 'DOAMaster',
+  requestNumberCounter: 'MGShiftRequestCounter',
   history: 'RequestHistory', // list title as shown in SharePoint
-  userMaster: 'UserMaster'
-  // DOA Master is reserved for a later phase and is not used.
+  userMaster: 'UserMaster',
+  userMaster1: 'UserMaster1',
+  department: 'Departments', // root level list on the parent site (used for standard workflow)
+  shiftacl: 'ShiftACL',
+  leadershipApprovers: 'LeadershipApprovers'
 };
 
 /**
@@ -184,24 +246,27 @@ export const LOOKUP_SHOWS = {
   matrixRequestType: 'RequestType',
   matrixCondition: 'Condition',
   matrixDepartment: 'Department',
-  roleDepartment: 'Department'
+  roleDepartment: 'Department',
+
+  doaDepartment: 'Department',
+  doaCondition: 'Condition'
 };
 
 /** One SharePoint list per request type. Add a type here when its list is ready. */
 export const REQUEST_LISTS: { [requestType: string]: string } = {
-  // 'Monthly Scheme Bulletin': 'MonthlySchemeBulletin',
+  'Monthly Scheme Bulletin': 'MonthlySchemeBulletin',
   'Adhoc Schemes': 'AdhocSchemes',
-  // 'Additional Budget Requirement for Calendar Year': 'AdditionalBudgetRequirementforCalendarYear',
-  // 'Changes in Existing Schemes : Corporate/Loyalty/Referral': 'ChangesinExistingSchemesCorporateLoyaltyReferral',
-  // 'Dealer Incentive Deviation Approvals': 'DealerIncentiveDeviationApprovals',
-  // 'New Vehicle Product Pricing': 'NewVehicleProductPricing',
-  // 'Vehicle Price Change Approval': 'VehiclePriceChangeApproval',
-  // 'PDC Part Price Change Approval': 'PDCPartPriceChangeApproval',
-  // 'Credit Billing Approvals': 'CreditBillingApprovals',
-  // 'Export Vehicle Pricing Approval': 'ExportVehiclePricingApproval',
-  // 'PDC Air Freight Approval': 'PDCAirFreightApproval',
-  // 'CEM Budget Transfer Approvals': 'CEMBudgetTransferApprovals',
-  // 'Warranty Campaign Approvals': 'WarrantyCampaignApprovals',
-  // 'Dealer Scheme Payout Approvals': 'DealerSchemePayoutApprovals',
-  // 'Auction Car Approvals for Bidding / Auction Sales': 'AuctionCarApprovalsforBiddingAuctionSales'
+  'Additional Budget Requirement for Calendar Year [Costs]': 'AdditionalBudgetRequirementforCalendarYear[Costs]',
+  'Changes in Existing Schemes : Corporate/Loyalty/Referral': 'ChangesinExistingSchemes:Corporate/Loyalty/Referral',
+  'Dealer Incentive Deviation Approvals': 'DealerIncentiveDeviationApprovals',
+  'New Vehicle Product Pricing': 'NewVehicleProductPricing',
+  'Vehicle Price Change Approval': 'VehiclePriceChangeApproval',
+  'PDC Part Price Change Approval': 'PDCPartPriceChangeApproval',
+  'Credit Billing Approvals': 'CreditBillingApprovals',
+  'Export Vehicle Pricing Approval': 'ExportVehiclePricingApproval',
+  'PDC Air Freight Approval': 'PDCAirFreightApproval',
+  'CEM Budget Transfer Approvals': 'CEMBudgetTransferApprovals',
+  'Warranty Campaign Approvals': 'WarrantyCampaignApprovals',
+  'Dealer Scheme Payout Approvals': 'DealerSchemePayoutApprovals',
+  'Auction Car Approvals for Bidding / Auction Sales': 'AuctionCarApprovalsforBidding/AuctionSales'
 };

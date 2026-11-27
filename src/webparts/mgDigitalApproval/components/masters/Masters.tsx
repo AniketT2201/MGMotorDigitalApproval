@@ -2,8 +2,8 @@ import * as React from 'react';
 import { ApprovalHierarchy } from '../common/ApprovalHierarchy';
 import { IMgDigitalApprovalProps } from '../IMgDigitalApprovalProps';
 import { previewRoute } from '../Services/BAL/ApprovalBAL';
-import { getApprovalMatrix, getApproverRoles, getDepartments, getRequestMaster } from '../Services/BAL/MasterBAL';
-import { BUSINESS_AREAS, IMatrixRow, IRequestMasterRow, WF_FLEXIBLE } from '../utils/constants';
+import { getApprovalMatrix, getApproverRoles, getDepartments, getDOAMaster, getRequestMaster } from '../Services/BAL/MasterBAL';
+import { BUSINESS_AREAS, IDOAMasterRow, IMatrixRow, IRequestMasterRow, WF_FLEXIBLE } from '../utils/constants';
 import { distinct, getRequestTypes, getSubTypes, norm } from '../utils/helpers';
 import { showError } from '../utils/messages';
 
@@ -26,6 +26,7 @@ export const Masters: React.FC<IMastersProps> = (props) => {
   const [departments, setDepartments] = React.useState<string[]>([]);
   const [matrix, setMatrix] = React.useState<IMatrixRow[]>([]);
   const [roles, setRoles] = React.useState<string[]>([]);
+  const [doaRows, setDoaRows] = React.useState<IDOAMasterRow[]>([]);
 
   const [selected, setSelected] = React.useState<string>('businessAreas');
   const [requestType, setRequestType] = React.useState<string>('');
@@ -39,6 +40,7 @@ export const Masters: React.FC<IMastersProps> = (props) => {
         const master = await getRequestMaster(props.appProps);
         const depts = await getDepartments(props.appProps);
         const matrixRows = await getApprovalMatrix(props.appProps);
+        const doaMasterRows = await getDOAMaster(props.appProps);
         const roleRows = await getApproverRoles(props.appProps);
         if (active) {
           setRequestMaster(master);
@@ -68,7 +70,7 @@ export const Masters: React.FC<IMastersProps> = (props) => {
   const cond = conditionOptions.indexOf(condition) > -1 ? condition : (conditionOptions[0] || '');
   const departmentOptions = distinct(typeRows.filter((m) => m.condition === cond).map((m) => m.department));
   const dept = departmentOptions.indexOf(department) > -1 ? department : (departmentOptions[0] || '');
-  const route = type ? previewRoute(matrix, type, cond, dept) : [];
+  const route = type ? previewRoute(matrix, doaRows, type, cond, dept) : [];
 
   const lists: { [key: string]: string[] } = {
     businessAreas: BUSINESS_AREAS,

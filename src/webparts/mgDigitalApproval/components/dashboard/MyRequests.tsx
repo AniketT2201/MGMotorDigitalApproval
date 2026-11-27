@@ -4,8 +4,9 @@ import { IMgDigitalApprovalProps } from '../IMgDigitalApprovalProps';
 import { RequestDetails } from '../request/RequestDetails';
 import { getRequests } from '../Services/BAL/RequestBAL';
 import { IRequest, STATUS_OPTIONS } from '../utils/constants';
-import { filterRequests } from '../utils/helpers';
+import { buildExportRows, filterRequests } from '../utils/helpers';
 import { showError, showMessage } from '../utils/messages';
+import { exportRowsToExcel } from '../utils/excelExport';
 
 export interface IMyRequestsProps {
   appProps: IMgDigitalApprovalProps;
@@ -38,6 +39,20 @@ export const MyRequests: React.FC<IMyRequestsProps> = (props) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(() => { load().catch(console.error); }, []);
 
+  const filtered = filterRequests(requests, search, status, '');
+
+  const handleExport = (): void => {
+    if (filtered.length === 0) {
+      showMessage('There are no requests to export.');
+      return;
+    }
+    try {
+      exportRowsToExcel('My Requests', buildExportRows(filtered), 'Requests');
+    } catch (error) {
+      showError('Could not create the Excel file.', error);
+    }
+  };
+
   return (
     <section className="page page-requests">
       <div className="panel">
@@ -46,12 +61,13 @@ export const MyRequests: React.FC<IMyRequestsProps> = (props) => {
           <button className="btn" onClick={props.onNewRequest}>＋ New Request</button>
           <input className="search" type="search" placeholder="Search..." value={search}
             onChange={(e: React.ChangeEvent<HTMLInputElement>): void => setSearch(e.target.value)} />
-          <select value={status} onChange={(e: React.ChangeEvent<HTMLSelectElement>): void => setStatus(e.target.value)}>
+          <select style={{width: 'auto'}} value={status} onChange={(e: React.ChangeEvent<HTMLSelectElement>): void => setStatus(e.target.value)}>
             <option value="">All Status</option>
             {STATUS_OPTIONS.map((s) => <option key={s}>{s}</option>)}
           </select>
+          <button className="btn secondary" onClick={handleExport}>Export</button>
         </div>
-        <RequestsTable requests={filterRequests(requests, search, status)} loading={loading} onView={setSelectedKey} />
+        <RequestsTable requests={filterRequests(requests, search, status)} loading={loading} onView={setSelectedKey} showViewButton={false} />
       </div>
       <RequestDetails
         request={requests.filter((r) => r.key === selectedKey)[0]}

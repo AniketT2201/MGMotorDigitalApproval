@@ -36,8 +36,9 @@ export function checkSubmit(values: IFormValues, hasSubTypes: boolean, hasCondit
     { label: 'Business Area', value: values.businessArea },
     { label: 'Budget Availability', value: values.budget },
     { label: 'Financial Impact', value: values.financial },
+    { label: 'Impact vs Budget / Latest Forecast', value: values.impact },
     { label: 'Segment', value: values.segment },
-    { label: 'Budget Head', value: values.budgetHead ? values.budgetHead.email : '' },
+    { label: 'Budget Head', value: values.budgetHead },
     { label: 'Background', value: values.background },
     { label: 'Requirement / Proposal', value: values.proposal }
   ];

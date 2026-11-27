@@ -11,7 +11,7 @@ import { IReadonlyTheme } from '@microsoft/sp-component-base';
 import * as strings from 'MgDigitalApprovalWebPartStrings';
 import { IMgDigitalApprovalProps } from './components/IMgDigitalApprovalProps';
 import { ShiftApp } from './components/ShiftApp';
-import { getEmployeeId } from './components/Services/BAL/MasterBAL';
+import { getEmployee, getEmployee1, getEmployeeId, getShiftACL } from './components/Services/BAL/MasterBAL';
 
 
 export interface IMgDigitalApprovalWebPartProps {
@@ -24,7 +24,11 @@ export default class MgDigitalApprovalWebPart extends BaseClientSideWebPart<IMgD
   private _environmentMessage: string = '';
   /** EmployeeId from the parent site's UserMaster list ('' if not found). */
   private _employeeId: string = '';
+  private _employeeData: any = null;
+  private _employeeData1: any = null;
   private _employeeLookupError: string = '';
+  /** ACL data for shift approvals. */
+  private _ACLData: any[] = [];
 
   /**
    * Props used everywhere in the app. Logged-in user details are defined HERE:
@@ -47,7 +51,10 @@ export default class MgDigitalApprovalWebPart extends BaseClientSideWebPart<IMgD
       userEmail: user.email,
       userLoginName: user.loginName,
       employeeId: this._employeeId,
-      employeeLookupError: this._employeeLookupError
+      employeeLookupError: this._employeeLookupError,
+      ACLData: this._ACLData,
+      employeeData: this._employeeData,
+      employeeData1: this._employeeData1
     };
   }
 
@@ -63,6 +70,9 @@ export default class MgDigitalApprovalWebPart extends BaseClientSideWebPart<IMgD
     // EmployeeId comes from UserMaster on the PARENT site (matched on email).
     try {
       this._employeeId = await getEmployeeId(this._buildProps());
+      this._employeeData = await getEmployee(this._buildProps());
+      this._employeeData1 = await getEmployee1(this._buildProps());
+      this._ACLData = await getShiftACL(this._buildProps());
     } catch (error) {
       this._employeeId = '';
       this._employeeLookupError = (error as Error).message;

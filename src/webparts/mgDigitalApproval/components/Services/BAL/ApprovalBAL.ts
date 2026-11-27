@@ -1,11 +1,15 @@
 import { IMgDigitalApprovalProps } from '../../IMgDigitalApprovalProps';
 import {
-  IAttachment, IFormValues, IMatrixRow, IPerson, IRequest, IRouteStep, INITIATOR_ROLE, WF_FLEXIBLE
+  IAttachment, IFormValues, IMatrixRow, IPerson, IRequest, IRouteStep, INITIATOR_ROLE, WF_FLEXIBLE,
+  IDOAMasterRow,
+  WF_DOA,
+  IBuildRouteResult,
+  WF_STANDARD
 } from '../../utils/constants';
-import { isCurrentUser, norm, normCondition } from '../../utils/helpers';
-import { throwUserError } from '../../utils/messages';
+import { clean, isCurrentUser, norm, normCondition } from '../../utils/helpers';
+import { showError, throwUserError } from '../../utils/messages';
 import { checkDraft, checkSubmit } from '../../utils/validation';
-import { getApprovalMatrix, getApproverRoles, getEmployeeIdByEmail, getSiteUserId, IApproverRoleRow } from './MasterBAL';
+import { getApprovalMatrix, getApproverRoles, getDepartmentHead, getDOAMaster, getEmployeeIdByEmail, getLeadershipApprover, getNextRequestSequence, getSiteUserId, getUserMasterEmployeeByEmail, getUserMasterEmployeeByEmployeeId, IApproverRoleRow } from './MasterBAL';
 import {
   addHistory, buildItemFields, createItem, deleteAttachment, getListName, getRequest, makeRequestId,
   updateItem, uploadFinanceCoreFile, uploadInitiatorCoreFile, uploadSupportingFile
@@ -63,20 +67,31 @@ export function canApproveRequest(r: IRequest, props: IMgDigitalApprovalProps): 
 
 /** PLACEHOLDER rule (you will set the real one): the current approver may upload the Finance Controller core file. */
 export function canUploadFinanceFile(r: IRequest, props: IMgDigitalApprovalProps): boolean {
-  return canApproveRequest(r, props);
+  // return canApproveRequest(r, props);
+  if (!canApproveRequest(r, props)) return false;
+  const currentStep = r.route[r.stage];
+  return currentStep?.name?.trim().toLowerCase() === 'reviewer / controllers';
 }
 
-/* ======================================================================
- * 2. Approval route (Approval Matrix + Approver Role Master)
- * ====================================================================== */
+export function canShowSendBackButton(r: IRequest, props: IMgDigitalApprovalProps): boolean {
+  const isInitiator = r.initiatorId === Number(props.userId);
+  const reviewerControllerIndex = r.route.findIndex(
+    s => s.name?.trim().toLowerCase() === 'reviewer / controllers'
+  );
+  return isInitiator && reviewerControllerIndex !== -1 && r.stage <= reviewerControllerIndex;
+}
+
+/* ==========================================================================
+ * 2. Approval route (Approval Matrix + DOA Master + Approver Role Master)
+ * ========================================================================== */
 
 /** The ONE Flexible matrix row for request type + condition + department. */
-function findMatrixRow(matrix: IMatrixRow[], type: string, condition: string, department: string): { row?: IMatrixRow; problem: string } {
+function findMatrixRow(matrix: IMatrixRow[], wfType: string, type: string, condition: string, department: string): { row?: IMatrixRow; problem: string } {
   const rows = matrix.filter((m) =>
-    norm(m.wfType) === norm(WF_FLEXIBLE) &&
+    norm(m.wfType) === norm(wfType) &&
     norm(m.requestType) === norm(type) &&
     normCondition(m.condition) === normCondition(condition) &&
-    norm(m.department) === norm(department)
+    (norm(m.department) === norm(department) || norm(m.department) === norm('All'))
   );
   const what = type + ' / ' + (condition || 'no condition') + ' / ' + department;
   if (rows.length === 0) {
@@ -91,15 +106,306 @@ function findMatrixRow(matrix: IMatrixRow[], type: string, condition: string, de
   return { row: rows[0], problem: '' };
 }
 
+// building custom workflow route based on usermaster 
+export async function buildStandardRoute(values: IFormValues, props: IMgDigitalApprovalProps, isSubmit: boolean = false): Promise<IRouteStep[]> {
+  const route: IRouteStep[] = [];
+  const visited = new Set<string>();
+
+  // Resolve employee using EmployeeId.
+  const getEmployee = async (empId: string, label: string): Promise<any> => {
+    if (!clean(empId)) {
+      throwUserError(label + ' does not have an Employee ID.');
+    }
+
+    const employee = await getUserMasterEmployeeByEmployeeId(empId, props);
+
+    if (!employee) {
+      showError(label + ' was not found in UserMaster for Employee ID: ', undefined);
+      throwUserError(label + ' was not found in UserMaster for Employee ID: ' + empId);
+    }
+
+    if (!clean(employee.EmployeeId)) {
+      showError(label + ' does not have an Employee ID in UserMaster.', undefined);
+      throwUserError(label + ' does not have an Employee ID in UserMaster.');
+    }
+
+    return employee;
+  };
+
+  // Resolve employee using email.
+  const getEmployeeByEmail = async (email: string, label: string): Promise<any> => {
+    if (!clean(email)) {
+      showError(label + ' does not have an email address.', undefined);
+      throwUserError(label + ' does not have an email address.');
+    }
+
+    const employee = await getUserMasterEmployeeByEmail(email, props);
+
+    if (!employee) {
+      showError(label + ' was not found in UserMaster for email: ' + email, undefined);
+      throwUserError(label + ' was not found in UserMaster for email: ' + email);
+    }
+
+    if (!clean(employee.EmployeeId)) {
+      showError(label + ' does not have an Employee ID in UserMaster.', undefined);
+      throwUserError(label + ' does not have an Employee ID in UserMaster.');
+    }
+
+    return employee;
+  };
+
+  const getPerson = async (employee: any, label: string): Promise<IPerson> => {
+    const empId = clean(employee.EmployeeId);
+    const name = clean(employee.FullName && employee.FullName.Title);
+    const email = clean(employee.FullName && employee.FullName.EMail) || clean(employee.CompanyEmailId);
+
+    if (!email) {
+      showError(label + ' does not have an email address in UserMaster.', undefined);
+      throwUserError(label + ' does not have an email address in UserMaster.');
+    }
+
+    const person: IPerson = { name, email, empId };
+    person.id = await getSiteUserId(person, props);
+
+    return person;
+  };
+
+  // Resolve request initiator using logged-in user's email.
+  const initiatorEmail = clean(props.userEmail);
+
+  if (!initiatorEmail) {
+    showError('The request initiator does not have an email address.', undefined);
+    throwUserError('The request initiator does not have an email address.');
+  }
+
+  let current = await getEmployeeByEmail(initiatorEmail, 'Request initiator');
+
+  const initiator = await getPerson(current, 'Request initiator');
+  initiator.name = clean(values.empName) || initiator.name;
+
+  route.push({
+    name: INITIATOR_ROLE,
+    status: isSubmit ? 'Approved' : 'Pending',
+    action: 'Submitted',
+    user: initiator,
+    actedBy: initiator.name,
+    actedAt: new Date().toISOString()
+  });
+
+  // Resolve the initiator's department.
+  const department = clean(current.DepartmentCode && current.DepartmentCode.Department);
+
+  if (!department) {
+    showError('Department is missing in UserMaster for Employee ID: ' + clean(current.EmployeeId), undefined);
+    throwUserError('Department is missing in UserMaster for Employee ID: ' + clean(current.EmployeeId));
+  }
+
+  // Retrieve DepartmentHead from LeadershipApprovers instead of Departments list.
+  // const departmentHead = await getDepartmentHead(department, props);
+  const departmentHead = await getLeadershipApprover(department, props);
+  const departmentHeadEmail = clean(departmentHead && departmentHead.EMail);
+
+  if (!departmentHeadEmail) {
+    showError('Department Head email is missing for department: ' + department, undefined);
+    throwUserError('DepartmentHead email is missing for department: ' + department);
+  }
+
+  // Resolve DepartmentHead through email.
+  const departmentHeadEmployee = await getEmployeeByEmail(departmentHeadEmail, 'DepartmentHead');
+  const departmentHeadEmpId = clean(departmentHeadEmployee.EmployeeId);
+
+  let level = 1;
+  let reachedDepartmentHead = false;
+
+  while (true) {
+    const currentEmpId = clean(current.EmployeeId);
+
+    if (!currentEmpId) {
+      showError('Employee ID is missing in UserMaster.', undefined);
+      throwUserError('Employee ID is missing in UserMaster.');
+    }
+
+    if (visited.has(currentEmpId)) {
+      showError('A circular reporting hierarchy was found in UserMaster for Employee ID: ' + currentEmpId, undefined);
+      throwUserError(
+        'A circular reporting hierarchy was found in UserMaster for Employee ID: ' +
+        currentEmpId
+      );
+    }
+
+    visited.add(currentEmpId);
+
+    // DirectManagerName is the People Picker containing the next manager.
+    const directManagerName = current.DirectManagerName;
+    const directManagerEmail = clean(directManagerName && directManagerName.EMail);
+
+    if (!directManagerEmail) {
+      showError('Direct Manager Name is missing for Employee ID: ' + currentEmpId, undefined);
+      throwUserError('DirectManagerName is missing for Employee ID: ' + currentEmpId);
+    }
+
+    // Check whether the direct manager is the DepartmentHead.
+    if (norm(directManagerEmail) === norm(departmentHeadEmail)) {
+      const manager = await getEmployee(departmentHeadEmpId, 'DepartmentHead');
+      const managerPerson = await getPerson(manager, 'DepartmentHead');
+
+      route.push({
+        name: clean(manager.Designation) || 'Department Head',
+        status: 'Pending',
+        action: '',
+        user: managerPerson
+      });
+
+      reachedDepartmentHead = true;
+      break;
+    }
+
+    // DepartmentHead not reached: continue through DirectManagerCode.
+    const managerEmpId = clean(current.DirectManagerCode);
+
+    if (!managerEmpId) {
+      showError('Reporting Manager Employee ID (DirectManagerCode) is missing for Employee ID: ' + currentEmpId, undefined);
+      throwUserError(
+        'Reporting Manager Employee ID (DirectManagerCode) is missing for Employee ID: ' +
+        currentEmpId
+      );
+    }
+
+    const manager = await getEmployee(managerEmpId, 'Reporting Manager');
+    const managerPerson = await getPerson(manager, 'Reporting Manager');
+
+    route.push({
+      name: clean(manager.Designation) || 'Manager Level ' + level,
+      status: 'Pending',
+      action: '',
+      user: managerPerson
+    });
+
+    current = manager;
+    level++;
+
+    if (level > 30) {
+      showError(
+        'The reporting hierarchy exceeds 30 levels. Please check UserMaster.',
+        undefined
+      );
+      throwUserError(
+        'The reporting hierarchy exceeds 30 levels. Please check UserMaster.'
+      );
+    }
+  }
+
+  if (!reachedDepartmentHead) {
+    showError(
+      'Department Head could not be reached in the reporting hierarchy for department: ' +
+      department,
+      undefined
+    );
+    throwUserError(
+      'DepartmentHead could not be reached in the reporting hierarchy for department: ' +
+      department
+    );
+  }
+
+  return route;
+}
+
+export function findWorkflowType(matrix: IMatrixRow[], type: string, condition: string): { wfType?: string; problem: string } {
+  // Workflow selection is based on Request Type + Condition.
+  // Department is applied when resolving the actual hierarchy.
+  const rows = matrix.filter((m) =>
+    norm(m.requestType) === norm(type) &&
+    normCondition(m.condition) === normCondition(condition)
+  );
+  if (rows.length === 0) {
+    return {
+      problem:
+        'No workflow configuration exists for ' + 
+        type + ' / ' + (condition || 'no condition') + '.'
+    };
+  }
+  if (rows.some((m) => !norm(m.wfType))) {
+    return {
+      problem: 'A matching Approval Matrix row has no WFType configured.'
+    };
+  }
+
+  const types = Array.from(new Set(rows.map((m) => norm(m.wfType))));
+
+  if (types.length !== 1) {
+    return {
+      problem:
+        'Conflicting workflow types are configured for ' +
+        type + ' / ' + (condition || 'no condition') + '.'
+    };
+  }
+
+  const selected = rows.find((m) => norm(m.wfType) === types[0]);
+
+  return { wfType: selected ? selected.wfType : undefined, problem: '' };
+}
+
+function findDOARow( rows: IDOAMasterRow[], condition: string, department: string): { row?: IDOAMasterRow; problem: string } {
+  const matches = rows.filter((r) =>
+    norm(r.department) === norm(department) &&
+    normCondition(r.condition) === normCondition(condition)
+  );
+
+  const what = department + ' / ' + (condition || 'no condition');
+  if (matches.length === 0) {
+    return { problem: 'No DOAMaster route is configured for ' + what + '.' };
+  }
+  if (matches.length > 1) {
+    return { problem: 'More than one DOAMaster route is configured for ' + what + '.' };
+  }
+  if (matches[0].levels.length === 0) {
+    return { problem: 'The DOAMaster route for ' + what + ' has no approval levels.' };
+  }
+  return { row: matches[0], problem: '' };
+}
+
+function findRouteLevels(
+  matrix: IMatrixRow[],
+  doaRows: IDOAMasterRow[],
+  wfType: string,
+  type: string,
+  condition: string,
+  department: string
+): { levels?: string[]; problem: string } {
+
+  if (norm(wfType) === norm(WF_FLEXIBLE) || norm(wfType) === norm(WF_DOA)) {
+    const found = findMatrixRow(matrix, wfType, type, condition, department);
+    return { levels: found.row ? found.row.levels : undefined, problem: found.problem };
+  }
+
+  // Before it was working with a separate DOA workflow type form DOA Master List, 
+  // but now we treat it as Flexible + DOAMaster.
+  // if (norm(wfType) === norm(WF_DOA)) {
+  //   const found = findDOARow(doaRows, condition, department);
+  //   return { levels: found.row ? found.row.levels : undefined, problem: found.problem };
+  // }
+  return { problem: 'The workflow type "' + wfType + '" is not supported yet.' };
+}
+
 /** Role names only. Used to draw the route on the form and on the Masters page. */
-export function previewRoute(matrix: IMatrixRow[], type: string, condition: string, department: string): IRouteStep[] {
-  const found = findMatrixRow(matrix, type, condition, department);
-  if (!found.row) {
+export function previewRoute(matrix: IMatrixRow[], doaRows: IDOAMasterRow[], type: string, condition: string, department: string, roleRows: IApproverRoleRow[] = [], initiatorName: string = ''): IRouteStep[] {
+  const workflow = findWorkflowType(matrix, type, condition);
+  if (!workflow.wfType) return [];
+  const found = findRouteLevels(matrix, doaRows, workflow.wfType, type, condition, department);
+  if (!found.levels) {
     return [];
   }
-  return [INITIATOR_ROLE].concat(found.row.levels).map((role, i) => ({
-    name: role, status: i === 0 ? 'Approved' : 'Pending', action: '', user: { name: '', email: '' }
-  }));
+  return [INITIATOR_ROLE].concat(found.levels).map((role, i) => {
+    if (i === 0) {
+      return {
+        name: role, status: '', action: '', user: { name: initiatorName, email: '' }
+      };
+    }
+    const resolved = findUserForRole(roleRows, role, department);
+    return {
+      name: role, status: '', action: '', user: resolved.user || { name: '', email: '' }
+    };
+  });
 }
 
 /** The one active user of a role in a department. */
@@ -134,14 +440,26 @@ function findUserForRole(roleRows: IApproverRoleRow[], role: string, department:
  * Step 0 = initiator, step 1 = Level1, step 2 = Level2 ... Each approver gets his Employee ID from UserMaster.
  * Stops with a clear message when anything is missing. Nothing is guessed.
  */
-async function buildRoute(values: IFormValues, wfType: string, props: IMgDigitalApprovalProps): Promise<IRouteStep[]> {
-  if (norm(wfType) !== norm(WF_FLEXIBLE)) {
-    throwUserError('The workflow type "' + wfType + '" is not available yet. Only Flexible requests can be submitted.');
-  }
-
+async function buildRoute(values: IFormValues, preferredWfType: string, props: IMgDigitalApprovalProps, isSubmit: boolean = false): Promise<IBuildRouteResult> {
   const matrix = await getApprovalMatrix(props);
-  const found = findMatrixRow(matrix, values.requestType, values.requestBudgetType, values.department);
-  if (!found.row) {
+  // Keep workflow sources independent. Flexible does not need a DOAMaster
+  // read; DOA reads DOAMaster only after WFType has been resolved.
+  let wfType = clean(preferredWfType);
+
+  if (!wfType) {
+    const workflow = findWorkflowType(matrix, values.requestType, values.requestBudgetType);
+    if (!workflow.wfType) {
+      throwUserError( workflow.problem + '\n\nPlease contact the SHIFT support team.');
+    }
+    wfType = workflow.wfType;
+  }
+  if (norm(wfType) === norm(WF_STANDARD)) {
+    const route = await buildStandardRoute(values, props, true);
+    return { wfType, route };
+  }
+  const doaRows = norm(wfType) === norm(WF_DOA) ? await getDOAMaster(props) : [];
+  const found = findRouteLevels(matrix, doaRows, wfType, values.requestType, values.requestBudgetType, values.department);
+  if (!found.levels) {
     throwUserError(found.problem + '\n\nPlease contact the SHIFT support team.');
   }
 
@@ -156,7 +474,7 @@ async function buildRoute(values: IFormValues, wfType: string, props: IMgDigital
   }];
 
   const problems: string[] = [];
-  for (const role of (found.row as IMatrixRow).levels) {
+  for (const role of found.levels) {
     const foundUser = findUserForRole(roleRows, role, values.department);
     if (!foundUser.user) {
       problems.push(foundUser.problem);
@@ -175,7 +493,7 @@ async function buildRoute(values: IFormValues, wfType: string, props: IMgDigital
       problems.join('\n- ') + '\n\nPlease contact the SHIFT support team.'
     );
   }
-  return route;
+  return { wfType, route};
 }
 
 /* ======================================================================
@@ -253,6 +571,30 @@ async function loadForAction(request: IRequest, props: IMgDigitalApprovalProps):
   return latest;
 }
 
+async function loadForWithdraw(request: IRequest, props: IMgDigitalApprovalProps): Promise<IRequest> {
+  const fresh = await getRequest(request.listName, request.itemId, props);
+
+  if (!fresh) {
+    throwUserError('This request could not be found. Please refresh the page.');
+  }
+
+  const latest = fresh as IRequest;
+
+  if (latest.status !== 'Pending' || latest.stage !== request.stage) {
+    throwUserError(
+      'This request was changed by someone else (now: ' +
+      latest.status +
+      '). Please refresh the page.'
+    );
+  }
+
+  // Only the request initiator can withdraw.
+  if (Number(latest.initiatorId) !== Number(props.userId)) {
+    throwUserError('Only the request initiator can withdraw this request.');
+  }
+  return latest;
+}
+
 /* ======================================================================
  * 4. BUTTON: Save as Draft
  * ====================================================================== */
@@ -272,8 +614,8 @@ export async function saveDraft(form: IFormData, existingRequest: IRequest | und
 
   // Step 3: save the item (a draft has no Request ID yet and no approver)
   const listName = existing ? existing.listName : getListName(form.values.requestType);
-  const budgetHeadId = form.values.budgetHead ? await getSiteUserId(form.values.budgetHead, props) : null;
-  const fields = { ...buildItemFields(form.values, budgetHeadId), Status: 'Draft', Stage: 0 };
+  //const budgetHeadId = form.values.budgetHead ? await getSiteUserId(form.values.budgetHead, props) : null;
+  const fields = { ...buildItemFields(form.values), Status: 'Draft', Stage: 0 };
 
   let itemId: number;
   if (existing) {
@@ -321,21 +663,26 @@ export async function submitRequest(form: IFormData, existingRequest: IRequest |
   }
 
   // Step 3: build the approval route. If setup is missing we stop here, before anything is saved.
-  const wfType = existing && existing.wfType ? existing.wfType : WF_FLEXIBLE;
-  const route = await buildRoute(values, wfType, props);
+  // const wfType = existing && existing.wfType ? existing.wfType : WF_FLEXIBLE;
+  // const route = await buildRoute(values, wfType, props);
+  const preferredWfType = existing && existing.status === 'Rework' ? existing.wfType : '';
+  const built = await buildRoute( values, preferredWfType, props);
+
+  const wfType = built.wfType;
+  const route = built.route;
   const firstApprover = route[1].user;
   const listName = existing ? existing.listName : getListName(values.requestType);
-  const budgetHeadId = await getSiteUserId(values.budgetHead as IPerson, props);
+  //const budgetHeadId = await getSiteUserId(values.budgetHead as IPerson, props);
   const isResubmit = !!existing && existing.status === 'Rework';
 
   // Step 4: save the item. A new request is first saved as Draft, so a failed upload leaves no half-submitted request.
   let itemId: number;
   if (existing) {
     itemId = existing.itemId;
-    await updateItem(listName, itemId, buildItemFields(values, budgetHeadId), props);
+    await updateItem(listName, itemId, buildItemFields(values, wfType), props);
   } else {
     itemId = await createItem(listName, {
-      ...buildItemFields(values, budgetHeadId), Status: 'Draft', Stage: 0, InitiatorId: props.userId
+      ...buildItemFields(values, wfType), Status: 'Draft', Stage: 0, InitiatorId: props.userId
     }, props);
   }
 
@@ -349,7 +696,11 @@ export async function submitRequest(form: IFormData, existingRequest: IRequest |
     }
 
     // Step 6: Request ID (kept if the request already has one) and start the approval
-    const requestId = existing && existing.id ? existing.id : makeRequestId(values.department, itemId);
+    let requestId = existing && existing.id ? existing.id : '';
+    if (!requestId) {
+      const sequence = await getNextRequestSequence(props);
+      requestId = makeRequestId(values.department, sequence);
+    }
     await updateItem(listName, itemId, {
       RequestID: requestId,
       Status: 'Pending',
@@ -380,7 +731,7 @@ export async function submitRequest(form: IFormData, existingRequest: IRequest |
  * 6. BUTTON: Approve
  * ====================================================================== */
 
-export async function approveRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps): Promise<string> {
+export async function approveRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps, financial?: string): Promise<string> {
   // Step 1: latest data + check it is still this user's turn
   const r = await loadForAction(request, props);
 
@@ -400,7 +751,8 @@ export async function approveRequest(request: IRequest, comment: string, props: 
       Stage: r.stage + 1,
       NextApproverId: next.user.id,
       NextApproverEmpId: next.user.empId,
-      ApprovalMatrix: JSON.stringify(route)
+      ApprovalMatrix: JSON.stringify(route),
+      ...(Number(financial) !== Number(r.financial) ? { FinancialImpact: Number(financial) } : {})
     }, props);
     const note = await writeHistory(
       r, r.stage, 'Approval', 'Approved', 'Approved by ' + props.userName + ' (' + stepName + '). Sent to ' + next.name + '.',
@@ -414,7 +766,8 @@ export async function approveRequest(request: IRequest, comment: string, props: 
     Status: 'Approved',
     NextApproverId: null,
     NextApproverEmpId: '',
-    ApprovalMatrix: JSON.stringify(route)
+    ApprovalMatrix: JSON.stringify(route),
+    ...(Number(financial) !== Number(r.financial) ? { FinancialImpact: Number(financial) } : {})
   }, props);
   const note = await writeHistory(
     r, r.stage, 'Approval', 'Approved', 'Final approval by ' + props.userName + ' (' + stepName + '). Request approved.',
@@ -427,7 +780,7 @@ export async function approveRequest(request: IRequest, comment: string, props: 
  * 7. BUTTON: Send for Rework (back to the initiator)
  * ====================================================================== */
 
-export async function sendBackRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps): Promise<string> {
+export async function sendBackRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps, financial?: string): Promise<string> {
   // Step 1: a reason is required
   if (!comment.trim()) {
     throwUserError('Please write a comment. It is required to send the request for rework.');
@@ -446,7 +799,8 @@ export async function sendBackRequest(request: IRequest, comment: string, props:
     Stage: 0,
     NextApproverId: r.initiatorId,
     NextApproverEmpId: r.empId,
-    ApprovalMatrix: JSON.stringify(route)
+    ApprovalMatrix: JSON.stringify(route),
+    ...(Number(financial) !== Number(r.financial) ? { FinancialImpact: Number(financial) } : {})
   }, props);
 
   // Step 4: history
@@ -461,7 +815,7 @@ export async function sendBackRequest(request: IRequest, comment: string, props:
  * 8. BUTTON: Reject
  * ====================================================================== */
 
-export async function rejectRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps): Promise<string> {
+export async function rejectRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps, financial?: string): Promise<string> {
   // Step 1: a reason is required
   if (!comment.trim()) {
     throwUserError('Please write a comment. It is required to reject the request.');
@@ -479,7 +833,8 @@ export async function rejectRequest(request: IRequest, comment: string, props: I
     Status: 'Rejected',
     NextApproverId: null,
     NextApproverEmpId: '',
-    ApprovalMatrix: JSON.stringify(route)
+    ApprovalMatrix: JSON.stringify(route),
+    ...(Number(financial) !== Number(r.financial) ? { FinancialImpact: Number(financial) } : {})
   }, props);
 
   // Step 4: history
@@ -534,5 +889,45 @@ export async function removeSupportingFile(request: IRequest, file: IAttachment,
   await deleteAttachment(file, props);
   const note = await writeHistory(r, r.stage, 'Audit', 'Attachment Removed', 'Supporting file removed: ' + file.name, '', '', '', props);
   return 'File removed.' + note;
+}
+
+/* ======================================================================
+ * 8. BUTTON: Withdrawn
+ * ====================================================================== */
+
+export async function withdrawRequest(request: IRequest, comment: string, props: IMgDigitalApprovalProps, financial?: string): Promise<string> {
+  if (!comment.trim()) {
+    throwUserError('Please write a comment. It is required to withdraw the request.');
+  }
+
+  const r = await loadForWithdraw(request, props);
+  const route = r.route.map((s) => ({ ...s }));
+  route[r.stage] = {
+    ...route[r.stage], status: 'Withdrawn', action: 'Withdrawn', actedBy: props.userName, actedAt: new Date().toISOString()
+  };
+
+  await updateItem(r.listName, r.itemId, {
+    Status: 'Withdrawn',
+    NextApproverId: null,
+    NextApproverEmpId: '',
+    ApprovalMatrix: JSON.stringify(route),
+    ...(Number(financial) !== Number(r.financial)
+      ? { FinancialImpact: Number(financial) }
+      : {})
+  }, props);
+
+  const note = await writeHistory(
+    r,
+    r.stage,
+    'Approval',
+    'Withdrawn',
+    'Withdrawn by ' + props.userName + ' (' + route[r.stage].name + ').',
+    comment.trim(),
+    'Pending',
+    'Withdrawn',
+    props
+  );
+
+  return 'The request was withdrawn.' + note;
 }
 

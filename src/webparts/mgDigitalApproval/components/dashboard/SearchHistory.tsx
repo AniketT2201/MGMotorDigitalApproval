@@ -62,11 +62,11 @@ export const SearchHistory: React.FC<ISearchHistoryProps> = (props) => {
         <div className="toolbar">
           <input className="search" type="search" placeholder="Request ID, requester, type, cost center..." value={search}
             onChange={(e: React.ChangeEvent<HTMLInputElement>): void => setSearch(e.target.value)} />
-          <select value={status} onChange={(e: React.ChangeEvent<HTMLSelectElement>): void => setStatus(e.target.value)}>
+          <select style={{width: 'auto'}} value={status} onChange={(e: React.ChangeEvent<HTMLSelectElement>): void => setStatus(e.target.value)}>
             <option value="">All Status</option>
             {STATUS_OPTIONS.map((s) => <option key={s}>{s}</option>)}
           </select>
-          <select value={dept} onChange={(e: React.ChangeEvent<HTMLSelectElement>): void => setDept(e.target.value)}>
+          <select style={{width: 'auto'}} value={dept} onChange={(e: React.ChangeEvent<HTMLSelectElement>): void => setDept(e.target.value)}>
             <option value="">All Departments</option>
             {departments.map((d) => <option key={d}>{d}</option>)}
           </select>

@@ -1,7 +1,7 @@
 
 import * as React from 'react';
 import { IAttachment } from '../utils/constants';
-import { getPreviewKind, toFileArray } from '../utils/helpers';
+import { downloadAttachment, getPreviewKind, toFileArray } from '../utils/helpers';
 
 /* ------------------------------ file picker ----------------------------- */
 
@@ -236,7 +236,7 @@ export const AttachmentUpload: React.FC<IAttachmentUploadProps> = (props) => {
               className="file-chip"
               key={file.fileName || `${file.name}-${index}`}
             >
-              <a href={file.url} target="_blank" rel="noreferrer">
+              <a href={file.url} target="_blank" rel="noopener noreferrer">
                 📎 {file.name}
               </a>
 
@@ -283,6 +283,7 @@ export interface IFilePreviewProps {
   name: string;
   label: string;
   preview?: string;
+  requestId: string;
 }
 
 export const FilePreview: React.FC<IFilePreviewProps> = (props) => {
@@ -310,7 +311,14 @@ export const FilePreview: React.FC<IFilePreviewProps> = (props) => {
         <span className="file-chip">📄 {props.name}</span>
 
         {isStored ? (
-          <a href={preview} target="_blank" rel="noreferrer">
+          <a 
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              downloadAttachment(preview, props.name, props.requestId)
+              .catch(console.error);
+            }}
+          >
             Open file
           </a>
         ) : (

@@ -22,14 +22,14 @@ const NO_ORDER = { column: '', isAscending: true };
 
 /* The Title column is not used. WorkflowHistory is not used (history is in SHIFT_RequestHistory). */
 const SELECT =
-  'Id,InitiatorEmpId,NextApproverEmpId,Department,RequestType,BudgetType,SubType,CostCenter,BusinessArea,' +
+  'Id,InitiatorEmpId,NextApproverEmpId,Department,Function,RequestType,BudgetType,SubType,CostCenter,BusinessArea,' +
   'BudgetAvailability,FinancialImpact,ImpactvsBudget,Segment,Background,Requirement,RequestID,' +
   'ApprovalMatrix,Stage,WFType,Status,' +
-  'BudgetHead/Id,BudgetHead/Title,BudgetHead/EMail,' +
+  'BudgetHead,' +
   'Initiator/Id,Initiator/Title,Initiator/EMail,' +
   'NextApprover/Id,NextApprover/Title,NextApprover/EMail,' +
   'Author/Id,Author/Title,Created,Modified,AttachmentFiles/FileName,AttachmentFiles/ServerRelativeUrl';
-const EXPAND = 'BudgetHead,Initiator,NextApprover,Author,AttachmentFiles';
+const EXPAND = 'Initiator,NextApprover,Author,AttachmentFiles';
 
 /* ================================================================== */
 /* Which SharePoint list belongs to a request type                      */
@@ -82,7 +82,7 @@ function toRequest(item: any, listName: string): IRequest {
   const financeFile = filesWith(FINANCE_PREFIX)[0];
 
   const route = safeParse<IRouteStep[]>(item.ApprovalMatrix, []);
-  const head = toPerson(item.BudgetHead);
+  //const head = toPerson(item.BudgetHead);
   const initiator = toPerson(item.Initiator);
   const author = item.Author || {};
 
@@ -93,6 +93,7 @@ function toRequest(item: any, listName: string): IRequest {
     id: clean(item.RequestID),
     type: clean(item.RequestType),
     dept: clean(item.Department),
+    functions: clean(item.Function),
     status: (clean(item.Status) || 'Draft') as RequestStatus,
     wfType: clean(item.WFType),
     empId: clean(item.InitiatorEmpId),
@@ -103,9 +104,9 @@ function toRequest(item: any, listName: string): IRequest {
     costCenter: clean(item.CostCenter),
     businessArea: clean(item.BusinessArea),
     segment: clean(item.Segment),
-    budgetHead: head ? head.name : '',
-    budgetHeadId: head && head.id ? head.id : 0,
-    budgetHeadEmail: head ? head.email : '',
+    budgetHead: clean(item.BudgetHead),
+    // budgetHeadId: head && head.id ? head.id : 0,
+    // budgetHeadEmail: head ? head.email : '',
     requestBudgetType: clean(item.BudgetType),
     subType: clean(item.SubType),
     background: item.Background || '',
@@ -175,15 +176,16 @@ export async function getRequest(listName: string, itemId: number, props: IMgDig
 /* ================================================================== */
 
 /** Request ID = Year/Department/0000 + item id, e.g. 2026/Marketing/00007 */
-export function makeRequestId(department: string, itemId: number): string {
-  return new Date().getFullYear() + '/' + department + '/0000' + itemId;
+export function makeRequestId(department: string, sequence: number): string {
+  return new Date().getFullYear() + '/' + department + '/0000' + String(sequence);
 }
 
 /** Form values -> SharePoint columns. Title is not written. Person columns are written through "...Id". */
-export function buildItemFields(values: IFormValues, budgetHeadId: number | null): any {
+export function buildItemFields(values: IFormValues, wfType?: string): any {
   return {
     InitiatorEmpId: values.empId,
     Department: values.department,
+    Function: values.functions,
     RequestType: values.requestType,
     BudgetType: values.requestBudgetType,
     SubType: values.subType,
@@ -193,10 +195,10 @@ export function buildItemFields(values: IFormValues, budgetHeadId: number | null
     FinancialImpact: Number(values.financial) || 0,
     ImpactvsBudget: values.impact,
     Segment: values.segment,
-    BudgetHeadId: budgetHeadId,
+    BudgetHead: values.budgetHead,
     Background: values.background,
     Requirement: values.proposal,
-    WFType: WF_FLEXIBLE
+    WFType: wfType
   };
 }
 

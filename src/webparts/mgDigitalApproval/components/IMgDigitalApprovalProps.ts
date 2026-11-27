@@ -21,4 +21,9 @@ export interface IMgDigitalApprovalProps {
   employeeId: string;
   /** Set when the UserMaster lookup failed (shown on the New Request page). */
   employeeLookupError?: string;
+  /** ACL data for shift approvals. */
+  ACLData?: any[];
+  /** Employee data from the parent site's UserMaster list (null if not found). */
+  employeeData?: any;
+  employeeData1?: any;
 }

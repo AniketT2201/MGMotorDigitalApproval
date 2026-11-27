@@ -44,7 +44,7 @@ export const ApprovalInbox: React.FC<IApprovalInboxProps> = (props) => {
           <input className="search" type="search" placeholder="Search pending approvals..." value={search}
             onChange={(e: React.ChangeEvent<HTMLInputElement>): void => setSearch(e.target.value)} />
         </div>
-        <RequestsTable requests={filterRequests(requests, search)} loading={loading} onView={setSelectedKey} />
+        <RequestsTable requests={filterRequests(requests, search)} loading={loading} onView={setSelectedKey} Type="Action"/>
       </div>
       <RequestDetails
         request={requests.filter((r) => r.key === selectedKey)[0]}

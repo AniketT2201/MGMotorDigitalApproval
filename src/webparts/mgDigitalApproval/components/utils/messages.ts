@@ -38,7 +38,7 @@ function explain(error: any): string {
   if (text.indexOf('failed to fetch') > -1 || text.indexOf('network') > -1) {
     return 'Network problem. Please check your connection and try again.';
   }
-  return 'Unexpected problem.';
+  return '';
 }
 
 /**
@@ -52,5 +52,5 @@ export function showError(what: string, error: unknown): void {
     window.alert(e.message);
     return;
   }
-  window.alert(what + '\n\nWhat happened: ' + explain(e) + '\n\n(Details are in the browser console, press F12.)');
+  window.alert(what + explain(e));
 }

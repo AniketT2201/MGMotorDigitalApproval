@@ -3,6 +3,7 @@ import { IMgDigitalApprovalProps } from "../../IMgDigitalApprovalProps";
 
 // PnPjs v4 selective imports.
 import "@pnp/sp/webs";
+import "@pnp/sp/fields";
 import "@pnp/sp/lists";
 import "@pnp/sp/lists/web";
 import "@pnp/sp/items";
@@ -40,6 +41,7 @@ export interface ISPPagedResult<T = any> {
  * changes.
  */
 export interface ISPCRUDOPS {
+  getListFields(listName: string, props: IMgDigitalApprovalProps): Promise<any[]>;
   getData(listName: string, columnsToRetrieve: string, columnsToExpand: string, filters: string, orderby: ISPOrderBy, props: IMgDigitalApprovalProps): Promise<any[]>;
   /** Retrieves one logical page without loading the whole list into memory. */
   getDataPage(listName: string, columnsToRetrieve: string, columnsToExpand: string, filters: string, orderby: ISPOrderBy, pageNumber: number, pageSize: number, props: IMgDigitalApprovalProps): Promise<ISPPagedResult>;
@@ -340,6 +342,19 @@ class SPCRUDOPSImpl implements ISPCRUDOPS {
    * otherwise-threshold-blocked query legal. For large lists, filters/orderBy
    * should use appropriate indexed columns.
    */
+  async getListFields(
+    listName: string,
+    props: IMgDigitalApprovalProps
+  ): Promise<any[]> {
+    return this.run("getListFields", async () => {
+      this.validateListName(listName);
+      const sp = this.getSP(props);
+      return await sp.web.lists
+        .getByTitle(listName)
+        .fields
+        .select("InternalName")();
+    });
+  }
   async getData(
     listName: string,
     columnsToRetrieve: string,

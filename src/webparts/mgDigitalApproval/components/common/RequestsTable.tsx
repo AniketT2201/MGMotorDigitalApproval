@@ -9,6 +9,8 @@ export interface IRequestsTableProps {
   onView: (requestKey: string) => void;
   /** Rows per page (default 10). */
   pageSize?: number;
+  Type?: string;
+  showViewButton?: boolean;
 }
 
 /** The request table used by Dashboard, My Requests, Approval Inbox and Search & History (10 rows per page). */
@@ -58,7 +60,9 @@ export const RequestsTable: React.FC<IRequestsTableProps> = (props) => {
               <td>{r.empName}</td>
               <td><span className={'badge ' + r.status.toLowerCase()}>{r.status}</span></td>
               <td>{formatDateTime(r.updated)}</td>
-              <td><button className="btn secondary" onClick={(): void => props.onView(r.key)}>View</button></td>
+              {props.showViewButton !== false && (
+                <td><button className="btn secondary" onClick={(): void => props.onView(r.key)}>{props.Type || "View"}</button></td>
+              )}
             </tr>
           ))}
         </tbody>

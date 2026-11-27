@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { IMgDigitalApprovalProps } from '../IMgDigitalApprovalProps';
-import { approveRequest, rejectRequest, sendBackRequest } from '../Services/BAL/ApprovalBAL';
+import { approveRequest, canShowSendBackButton, rejectRequest, sendBackRequest, withdrawRequest } from '../Services/BAL/ApprovalBAL';
 import { IRequest } from '../utils/constants';
 import { showError, showMessage } from '../utils/messages';
 
 export interface IApprovalFormProps {
   request: IRequest;
   appProps: IMgDigitalApprovalProps;
+  financial?: string;
   /** Called after an action worked (the details close and the list reloads). */
   onDone: () => void;
 }
@@ -21,9 +22,13 @@ export const ApprovalForm: React.FC<IApprovalFormProps> = (props) => {
     if (busy) {
       return; // a second click while saving does nothing
     }
+    if (!comment.trim()) {
+      showError('Please add a comment before approving the request.', 'Comment Problem');
+      return;
+    }
     setBusy(true);
     try {
-      showMessage(await approveRequest(props.request, comment, props.appProps));
+      showMessage(await approveRequest(props.request, comment, props.appProps, props.financial));
       props.onDone();
     } catch (error) {
       showError('Could not approve the request.', error);
@@ -36,9 +41,13 @@ export const ApprovalForm: React.FC<IApprovalFormProps> = (props) => {
     if (busy) {
       return;
     }
+    if (!comment.trim()) {
+      showError('Please add a comment before approving the request.', 'Comment Problem');
+      return;
+    }
     setBusy(true);
     try {
-      showMessage(await sendBackRequest(props.request, comment, props.appProps));
+      showMessage(await sendBackRequest(props.request, comment, props.appProps, props.financial));
       props.onDone();
     } catch (error) {
       showError('Could not send the request for rework.', error);
@@ -51,9 +60,13 @@ export const ApprovalForm: React.FC<IApprovalFormProps> = (props) => {
     if (busy) {
       return;
     }
+    if (!comment.trim()) {
+      showError('Please add a comment before approving the request.', 'Comment Problem');
+      return;
+    }
     setBusy(true);
     try {
-      showMessage(await rejectRequest(props.request, comment, props.appProps));
+      showMessage(await rejectRequest(props.request, comment, props.appProps, props.financial));
       props.onDone();
     } catch (error) {
       showError('Could not reject the request.', error);

@@ -3,10 +3,10 @@ import { ApprovalHierarchy } from '../common/ApprovalHierarchy';
 import { AttachmentUpload, FilePreview } from '../common/AttachmentUpload';
 import { ApprovalForm } from '../forms/ApprovalForm';
 import { IMgDigitalApprovalProps } from '../IMgDigitalApprovalProps';
-import { addComment, canApproveRequest, canEditRequest, canUploadFinanceFile, saveFinanceFile } from '../Services/BAL/ApprovalBAL';
+import { addComment, canApproveRequest, canEditRequest, canShowSendBackButton, canUploadFinanceFile, saveFinanceFile, withdrawRequest } from '../Services/BAL/ApprovalBAL';
 import { getHistory } from '../Services/BAL/RequestBAL';
-import { IHistoryEvent, IRequest } from '../utils/constants';
-import { formatCrore, formatDateTime, readFilePreview } from '../utils/helpers';
+import { IFormValues, IHistoryEvent, IRequest } from '../utils/constants';
+import { downloadAttachment, formatCrore, formatDateTime, getDefaultFormValues, isApprovalInbox, isRequestsPage, readFilePreview, requestToFormValues } from '../utils/helpers';
 import { showError, showMessage } from '../utils/messages';
 
 export interface IRequestDetailsProps {
@@ -22,6 +22,10 @@ export interface IRequestDetailsProps {
 
 /** The request window: route, all fields, files, action buttons, comments, approval history, audit trail. */
 export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
+  const app = props.appProps;
+  const [values, setValues] = React.useState<IFormValues>(
+    props.request ? requestToFormValues(props.request) : getDefaultFormValues(app.employeeId, app.userName, app.employeeData?.DepartmentCode?.Department, app.employeeData1?.FunctionalArea)
+  );
   const r = props.request;
   const requestKey = r ? r.key : '';
   const requestStamp = r ? r.updated : '';
@@ -37,9 +41,14 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
   const [commentText, setCommentText] = React.useState<string>('');
   const [commenting, setCommenting] = React.useState<boolean>(false);
   const [reloadCount, setReloadCount] = React.useState<number>(0);
+  const [withdrawComment, setWithdrawComment] = React.useState<string>('');
+  const [withdrawing, setWithdrawing] = React.useState<boolean>(false);
 
   // A different request opens: start clean
   React.useEffect(() => {
+    if (props.request) {
+      setValues(requestToFormValues(props.request));
+    }
     setShowFinanceFile(false);
     setFinanceFile(null);
     setUploadKey((k) => k + 1);
@@ -86,6 +95,14 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
   }
   const request: IRequest = r;
 
+  /* ---------------- field changes ---------------- */
+
+  const setField = (name: keyof IFormValues) =>
+    (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>): void => {
+      const value = e.target.value;
+      setValues((v) => ({ ...v, [name]: value }));
+    };
+
   /* ---------------- buttons ---------------- */
 
   // BUTTON: Save Finance Core File
@@ -120,6 +137,26 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
       showError('Could not add the comment.', error);
     }
     setCommenting(false);
+  };
+
+  // BUTTON: Withdraw
+  const onWithdrawClick = async (): Promise<void> => {
+    if (withdrawing) return;
+
+    if (!withdrawComment.trim()) {
+      showError('Please add a comment before withdrawing the request.', 'Comment Problem');
+      return;
+    }
+
+    setWithdrawing(true);
+    try {
+      showMessage(await withdrawRequest(request, withdrawComment, props.appProps, values.financial));
+      props.onClose();
+      props.onChanged();
+    } catch (error) {
+      showError('Could not withdraw the request.', error);
+      setWithdrawing(false);
+    }
   };
 
   /* ---------------- screen ---------------- */
@@ -167,12 +204,18 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
             <div>
               <p><b>Requester:</b> {request.empName} ({request.empId})</p>
               <p><b>Department:</b> {request.dept}</p>
+              <p><b>Function:</b> {request.functions}</p>
               <p><b>Cost Center:</b> {request.costCenter}</p>
               <p><b>Business Area:</b> {request.businessArea}</p>
               {request.subType ? <p><b>Sub Request Type:</b> {request.subType}</p> : null}
               <p><b>Request Budget Type:</b> {request.requestBudgetType || 'Not Applicable'}</p>
               <p><b>Budget Availability:</b> {request.budget}</p>
-              <p><b>Financial Impact:</b> {formatCrore(request.financial)}</p>
+              {isApprovalInbox() && canUploadFinanceFile(request, props.appProps) ? (
+                <div className="field">
+                  <label><b>Financial Impact (INR Crores) *</b></label>
+                  <input type="number" step="0.01" min="0" value={values.financial} onChange={setField('financial')} />
+                </div>
+              ) : <p><b>Financial Impact:</b> {formatCrore(request.financial)}</p>}
             </div>
             <div>
               <p><b>Impact vs Budget/FCT:</b> {formatCrore(request.impact || 0)}</p>
@@ -207,9 +250,10 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
                     name={request.initiatorCoreFile ? request.initiatorCoreFile.name : ''}
                     label="Initiator core file"
                     preview={request.initiatorCoreFile ? request.initiatorCoreFile.url : ''}
+                    requestId={request.id}
                   />
                 ) : (
-                  <FilePreview name={financeName} label="Finance Controller core file" preview={financeUrl} />
+                  <FilePreview name={financeName} label="Finance Controller core file" preview={financeUrl} requestId={request.id} />
                 )}
               </div>
             </div>
@@ -220,7 +264,14 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
               <div className="filebox">
                 {request.supportingFiles.length > 0 ? (
                   request.supportingFiles.map((f) => (
-                    <a className="file-chip" key={f.fileName} href={f.url} target="_blank" rel="noreferrer">📎 {f.name}</a>
+                    <a className="file-chip" key={f.fileName} 
+                      href="#"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        downloadAttachment(f.url, f.name, request.id)
+                        .catch(console.error);
+                      }}
+                    >📎 {f.name}</a>
                   ))
                 ) : (
                   <span className="muted small">No supporting files attached.</span>
@@ -230,7 +281,7 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
           </div>
 
           {/* Finance Controller file upload */}
-          {canUploadFinanceFile(request, props.appProps) ? (
+          {isApprovalInbox() && canUploadFinanceFile(request, props.appProps) ? (
             <div className="panel">
               <h3>Finance Controller – Core File</h3>
               <AttachmentUpload
@@ -246,13 +297,33 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
           ) : null}
 
           {/* Approve / Rework / Reject: only for the person the request is assigned to */}
-          {canApproveRequest(request, props.appProps) ? (
+          {isApprovalInbox() && canApproveRequest(request, props.appProps) ? (
             <ApprovalForm
               request={request}
               appProps={props.appProps}
+              financial={values.financial}
               onDone={(): void => { props.onClose(); props.onChanged(); }}
             />
           ) : null}
+
+          {/* Withdraw */}
+          {!isApprovalInbox() && isRequestsPage() && canShowSendBackButton(request, props.appProps) && (
+            <div className="panel">
+              <h3>Withdraw Request</h3>
+              <textarea
+                placeholder="Enter withdrawal reason..."
+                value={withdrawComment}
+                onChange={(e) => setWithdrawComment(e.target.value)}
+              />
+              <button
+                className="btn warning"
+                disabled={withdrawing}
+                onClick={() => { onWithdrawClick().catch(console.error); }}
+              >
+                Withdraw
+              </button>
+            </div>
+          )}
 
           {/* Comments / queries */}
           <div className="panel">
@@ -269,7 +340,7 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
             ) : (
               <div className="muted small">No comments yet.</div>
             )}
-            <div className="grid2">
+            {/* <div className="grid2">
               <textarea
                 placeholder="Add a comment or query..."
                 value={commentText}
@@ -280,7 +351,7 @@ export const RequestDetails: React.FC<IRequestDetailsProps> = (props) => {
                   Add Comment
                 </button>
               </div>
-            </div>
+            </div> */}
           </div>
 
           {/* Approval history */}

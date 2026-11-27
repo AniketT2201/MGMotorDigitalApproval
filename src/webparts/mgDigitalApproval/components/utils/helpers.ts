@@ -1,4 +1,5 @@
-import { BUDGET_AVAILABILITY, BUSINESS_AREAS, IFormValues, IPerson, IRequest, IRequestMasterRow, SEGMENTS } from './constants';
+import { BUDGET_AVAILABILITY, BUSINESS_AREAS, IAttachment, IFormValues, IPerson, IRequest, IRequestMasterRow, SEGMENTS } from './constants';
+import { showError } from './messages';
 
 /* ---------------- text ---------------- */
 
@@ -110,7 +111,10 @@ export function getSubTypes(master: IRequestMasterRow[], requestType: string): s
 /** Conditions of a request type + sub type ([] = no condition). */
 export function getConditions(master: IRequestMasterRow[], requestType: string, subType: string): string[] {
   return distinct(
-    master.filter((m) => m.requestType === requestType && norm(m.subType) === norm(subType)).map((m) => m.condition)
+    master.filter((m) => 
+      m.requestType === requestType 
+      // && norm(m.subType) === norm(subType)
+    ).map((m) => m.condition)
   );
 }
 
@@ -153,24 +157,22 @@ export function getDashboardCards(requests: IRequest[]): { label: string; value:
 }
 
 /** Empty form for a new request. */
-export function getDefaultFormValues(empId: string, empName: string): IFormValues {
+export function getDefaultFormValues(empId: string, empName: string, department: string, functions: string): IFormValues {
   return {
-    empId: empId, empName: empName, department: '', requestType: '', requestBudgetType: '', subType: '',
+    empId: empId, empName: empName, department: department, functions: functions, requestType: '', requestBudgetType: '', subType: '',
     costCenter: '', businessArea: '', budget: '', financial: '0', impact: '0',
-    segment: '', budgetHead: null, background: '', proposal: ''
+    segment: '', budgetHead: '', background: '', proposal: ''
   };
 }
 
 /** Form values of a saved request (Edit Draft / Edit & Resubmit). */
 export function requestToFormValues(r: IRequest): IFormValues {
   return {
-    empId: r.empId, empName: r.empName, department: r.dept, requestType: r.type,
+    empId: r.empId, empName: r.empName, department: r.dept, functions: r.functions, requestType: r.type,
     requestBudgetType: r.requestBudgetType, subType: r.subType, costCenter: r.costCenter,
     businessArea: r.businessArea, budget: r.budget, financial: String(r.financial), impact: r.impact,
     segment: r.segment,
-    budgetHead: r.budgetHeadEmail || r.budgetHead
-      ? { id: r.budgetHeadId || undefined, name: r.budgetHead, email: r.budgetHeadEmail }
-      : null,
+    budgetHead: r.budgetHead,
     background: r.background, proposal: r.proposal
   };
 }
@@ -242,4 +244,56 @@ export function toFileArray(list: FileList | null): File[] {
 /** SharePoint attachment names cannot contain  ~ " # % & * : < > ? / \ { | }  */
 export function safeFileName(name: string): string {
   return name.replace(/[~"#%&*:<>?/\\{|}]/g, '_');
+}
+
+// is current page is approval inbox page=====================================//
+export function isApprovalInbox(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('shiftPage')?.toLowerCase() === 'approvalinbox';
+}
+
+export function isRequestsPage(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('shiftPage')?.toLowerCase() === 'requests';
+}
+
+export async function downloadAttachment(url: string, fileName: string, requestId: string): Promise<void> {
+  try {
+    const response = await fetch(url, {
+      credentials: 'same-origin'
+    });
+
+    if (!response.ok) {
+      throw new Error('File download failed.');
+    }
+
+    const blob = await response.blob();
+
+    const extensionIndex = fileName.lastIndexOf('.');
+    const extension = extensionIndex >= 0
+      ? fileName.substring(extensionIndex)
+      : '';
+
+    const baseName = extensionIndex >= 0
+      ? fileName.substring(0, extensionIndex)
+      : fileName;
+
+    const downloadName = safeFileName(
+      requestId.replace(/\//g, '_') + '_' + baseName + extension
+    );
+
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+
+    link.href = blobUrl;
+    link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    window.URL.revokeObjectURL(blobUrl);
+  } catch (error) {
+    console.error('Attachment download failed:', error);
+    showError('Could not download the attachment.', error);
+  }
 }
